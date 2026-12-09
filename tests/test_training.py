@@ -97,3 +97,45 @@ def test_legacy_history_preserves_best_and_periodic_can_be_disabled(tmp_path, mo
                       start_epoch=2, history=history, run_dir=tmp_path, checkpoint_interval=0)
     assert train.best_validation(history) == (0.9, 0.2, 1)
     assert list(tmp_path.iterdir()) == []  # Cannot recreate missing epoch-1 weights.
+
+
+def test_adaptive_lr_timing_and_resume(tmp_path, monkeypatch, capsys):
+    import train
+    model = torch.nn.Linear(1, 1)
+    optimizer = torch.optim.AdamW([
+        {"params": [model.weight], "lr": 0.01},
+        {"params": [model.bias], "lr": 0.02}])
+    monkeypatch.setattr(train, "train_epoch", lambda *args: (1.0, 0.5))
+    metrics = iter([(1.0, 0.9), (0.5, 1.0)])
+    monkeypatch.setattr(train, "evaluate", lambda *args: next(metrics))
+    options = dict(adaptive_lr=True, run_dir=tmp_path, checkpoint_interval=2,
+                   model_config={"adaptive_lr": True}, point_to_id={}, id_to_point={})
+    history = train_model(model, None, None, optimizer, 2, torch.device("cpu"), **options)
+    assert history["learning_rate"] == [0.01, 0.01]
+    assert [g["lr"] for g in optimizer.param_groups] == pytest.approx([0.001, 0.002])
+    loaded = load_checkpoint(model, optimizer, str(tmp_path / "checkpoint_epoch_2.pt"), torch.device("cpu"))
+    monkeypatch.setattr(train, "evaluate", lambda *args: (0.5, 1.0))
+    history = train_model(model, None, None, optimizer, 1002, torch.device("cpu"),
+                          start_epoch=loaded[2], history=loaded[-1], adaptive_lr=True,
+                          log_interval=2000)
+    assert history["learning_rate"][2:] == pytest.approx([0.001] * 1000)
+    assert [g["lr"] for g in optimizer.param_groups] == pytest.approx([0.0001, 0.0002])
+    save_checkpoint(model, optimizer, 1002, {"adaptive_lr": True}, {}, {}, history,
+                    str(tmp_path / "second.pt"))
+    loaded = load_checkpoint(model, optimizer, str(tmp_path / "second.pt"), torch.device("cpu"))
+    history = train_model(model, None, None, optimizer, 1004, torch.device("cpu"),
+                          start_epoch=loaded[2], history=loaded[-1], adaptive_lr=True)
+    assert history["learning_rate"][-2:] == pytest.approx([0.0001, 0.0001])
+    assert len(history["learning_rate"]) == len(history["val_accuracy"]) == 1004
+    assert capsys.readouterr().out.count("learning rate reduced") == 2
+
+
+def test_adaptive_lr_disabled(monkeypatch):
+    import train
+    model = torch.nn.Linear(1, 1)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=0.01)
+    monkeypatch.setattr(train, "train_epoch", lambda *args: (1.0, 1.0))
+    monkeypatch.setattr(train, "evaluate", lambda *args: (1.0, 1.0))
+    history = train_model(model, None, None, optimizer, 2, torch.device("cpu"))
+    assert optimizer.param_groups[0]["lr"] == 0.01
+    assert "learning_rate" not in history

@@ -66,6 +66,7 @@ def parse_args() -> argparse.Namespace:
 
     # Training hyperparameters
     parser.add_argument("--learning_rate", type=float, default=1e-3)
+    parser.add_argument("--adaptive_lr", action="store_true")
     parser.add_argument("--weight_decay", type=float, default=1e-2)
     parser.add_argument("--train_fraction", type=float, default=0.4)
     parser.add_argument("--batch_size", type=int, default=64)
@@ -292,6 +293,8 @@ def main() -> None:
     model_config["num_classes"] = num_classes
     model_config["seq_length"] = seq_length
     model_config["G"] = G
+    if args.adaptive_lr:
+        model_config["adaptive_lr_schedule"] = {"factor": 0.1, "delay_epochs": 1000}
 
     # Load checkpoint
     if args.checkpoint is not None:
@@ -309,6 +312,9 @@ def main() -> None:
             args.checkpoint,
             device
         )
+
+        if args.resume and saved_config.get("adaptive_lr", False) != args.adaptive_lr:
+            raise ValueError("Checkpoint configuration mismatch: adaptive_lr")
 
         # Older checkpoints used random splitting.
         if saved_config.get("split_mode", "random") != args.split_mode:
@@ -371,9 +377,23 @@ def main() -> None:
 
     if args.split_mode == "commutative":
         run_name += "_commutative"
+    if args.adaptive_lr:
+        run_name += "_adaptive_lr"
 
-    run_dir = Path(args.checkpoint).parent if args.checkpoint else output_dir / run_name
-    run_dir.mkdir(parents=True, exist_ok=True)
+    if args.checkpoint and args.resume:
+        run_dir = Path(args.checkpoint).parent
+        run_dir.mkdir(parents=True, exist_ok=True)
+    elif args.checkpoint:
+        run_name += f"_evaluation_epoch_{start_epoch}"
+        run_dir = output_dir / run_name
+        suffix = 1
+        while run_dir.exists():
+            run_dir = output_dir / f"{run_name}_{suffix}"
+            suffix += 1
+        run_dir.mkdir(parents=True)
+    else:
+        run_dir = output_dir / run_name
+        run_dir.mkdir(parents=True, exist_ok=True)
 
     # Train from scratch or resume
     if args.checkpoint is None or args.resume:
@@ -391,7 +411,8 @@ def main() -> None:
             model_config=model_config,
             point_to_id=point_to_id,
             id_to_point=id_to_point,
-            checkpoint_interval=args.checkpoint_interval
+            checkpoint_interval=args.checkpoint_interval,
+            adaptive_lr=args.adaptive_lr
         )
 
     # Save checkpoint
@@ -431,6 +452,10 @@ def main() -> None:
         "test_accuracy": test_accuracy
     }
 
+    if args.checkpoint is not None:
+        results["source_checkpoint"] = str(Path(args.checkpoint).resolve())
+        results["checkpoint_epoch"] = start_epoch
+
     # Keep the legacy top-level test metrics for the final/loaded model.
     results["final"] = {
         "epoch": len(history["train_loss"]),
@@ -438,7 +463,8 @@ def main() -> None:
         "test_accuracy": test_accuracy
     }
     results["best"] = None
-    best_path = run_dir / "best_checkpoint.pt"
+    best_dir = Path(args.checkpoint).parent if args.checkpoint and not args.resume else run_dir
+    best_path = best_dir / "best_checkpoint.pt"
     if best_path.exists():
         best_checkpoint = torch.load(best_path, map_location=device, weights_only=True)
         best_model = copy.deepcopy(model)

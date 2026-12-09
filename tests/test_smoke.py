@@ -12,6 +12,7 @@ def test_cli_and_plot(monkeypatch, tmp_path):
     args = main.parse_args()
     assert args.num_epochs == 1 and args.experiment == "decryption"
     assert args.split_mode == "random"
+    assert args.adaptive_lr is False
     monkeypatch.setattr(visualize.plt, "show", lambda: None)
     path = tmp_path / "results.png"
     visualize.plot_decryption_results({"mock": {"addition_accuracy": 1.0, "decryption_accuracy": 0.5}}, str(path))
@@ -19,7 +20,8 @@ def test_cli_and_plot(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("split_mode", ["random", "commutative"])
-def test_main_checkpoint_results_and_resume(monkeypatch, tmp_path, split_mode):
+@pytest.mark.parametrize("adaptive_lr", [False, True])
+def test_main_checkpoint_results_and_resume(monkeypatch, tmp_path, split_mode, adaptive_lr):
     import json
     import torch
     import main
@@ -46,13 +48,22 @@ def test_main_checkpoint_results_and_resume(monkeypatch, tmp_path, split_mode):
                "--embedding_dim", "2", "--hidden_dim", "2", "--num_layers", "1",
                "--output_dir", str(tmp_path), "--checkpoint_interval", "2",
                "--split_mode", split_mode]
+    if adaptive_lr:
+        command.append("--adaptive_lr")
     monkeypatch.setattr("sys.argv", command + ["--num_epochs", "2"])
     main.main()
     run_dir, = tmp_path.iterdir()
-    assert run_dir.name.endswith("_commutative") == (split_mode == "commutative")
+    assert ("_commutative" in run_dir.name) == (split_mode == "commutative")
+    assert run_dir.name.endswith("_adaptive_lr") == adaptive_lr
     periodic_path = run_dir / "checkpoint_epoch_2.pt"
     checkpoint = torch.load(periodic_path, weights_only=True)
     assert checkpoint["model_config"]["split_mode"] == split_mode
+    assert checkpoint["model_config"]["adaptive_lr"] == adaptive_lr
+    if adaptive_lr:
+        assert checkpoint["model_config"]["adaptive_lr_schedule"] == {"factor": 0.1, "delay_epochs": 1000}
+    else:
+        del checkpoint["model_config"]["adaptive_lr"]
+        torch.save(checkpoint, periodic_path)
     if split_mode == "random":
         # A legacy checkpoint must still resume with the default random split.
         del checkpoint["model_config"]["split_mode"]
@@ -100,3 +111,66 @@ def test_commutative_split_routing(monkeypatch, experiment):
     else:
         with pytest.raises(RuntimeError, match="Addition split reached"):
             main.main()
+
+
+@pytest.mark.parametrize("experiment", ["addition", "decryption"])
+def test_loaded_evaluation_preserves_source_files(monkeypatch, tmp_path, experiment):
+    import json
+    from pathlib import Path
+    import torch
+    import main
+    from data import generate_addition_data_set
+    from ecc import EllipticCurve
+    from model import MLP
+    from train import save_checkpoint
+
+    command = ["main.py", "--experiment", experiment, "--embedding_dim", "2",
+               "--hidden_dim", "2", "--num_layers", "1", "--output_dir", str(tmp_path),
+               "--num_decryption_samples", "2"]
+    monkeypatch.setattr("sys.argv", command)
+    config = vars(main.parse_args()).copy()
+    config.update(experiment="addition", num_points=19, num_classes=19, seq_length=2, G=None)
+    _, forward, reverse = generate_addition_data_set(EllipticCurve(2, 2, 17))
+    model = MLP(19, 2, 2, 2, 19, num_hidden_layers=1)
+    optimizer = torch.optim.AdamW(model.parameters())
+    history = {"train_loss": [1.0], "train_accuracy": [0.2],
+               "val_loss": [1.0], "val_accuracy": [0.2]}
+    source = tmp_path / "original_addition"
+    source.mkdir()
+    checkpoint = source / "checkpoint.pt"
+    save_checkpoint(model, optimizer, 1, config, forward, reverse, history, str(checkpoint))
+    (source / "best_checkpoint.pt").write_bytes(checkpoint.read_bytes())
+    for name in ["results.json", "history.json", "training_history.png", "embeddings.png",
+                 "addition_heatmap.png", "decryption_results.png", "recovered_message.txt"]:
+        (source / name).write_text("original experiment")
+    original = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in source.iterdir()}
+
+    monkeypatch.setattr(main, "get_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(main, "select_generator", lambda curve: (5, 1))
+    monkeypatch.setattr(main.EllipticCurve, "_sage_order", lambda self, P=None: 19)
+    monkeypatch.setattr(main, "train_model", lambda *args, **kwargs: pytest.fail("Evaluation must not train"))
+    monkeypatch.setattr(main, "evaluate", lambda *args: (1.0, 0.2))
+    monkeypatch.setattr(main, "evaluate_decryption", lambda *args: 0.5)
+    monkeypatch.setattr(main, "evaluate_text_decryption", lambda *args: ("recovered", 1.0, True))
+    def save_fake_plot(*args, filepath, **kwargs):
+        Path(filepath).write_text("new plot")
+    for name in ["plot_training_history", "plot_embeddings", "plot_addition_heatmap", "plot_decryption_results"]:
+        monkeypatch.setattr(main, name, save_fake_plot)
+
+    monkeypatch.setattr("sys.argv", command + ["--checkpoint", str(checkpoint)])
+    main.main()
+    first, = [p for p in tmp_path.iterdir() if p != source]
+    first_files = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in first.iterdir()}
+    main.main()
+    second, = [p for p in tmp_path.iterdir() if p not in [source, first]]
+    assert second.name == first.name + "_1"
+    assert {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in source.iterdir()} == original
+    assert {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in first.iterdir()} == first_files
+    for directory in [first, second]:
+        results = json.loads((directory / "results.json").read_text())
+        assert results["source_checkpoint"] == str(checkpoint.resolve())
+        assert results["checkpoint_epoch"] == 1
+        assert results["best"]["epoch"] == 1
+        assert json.loads((directory / "history.json").read_text()) == history
+        if experiment == "decryption":
+            assert (directory / "recovered_message.txt").read_text() == "recovered"

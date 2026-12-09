@@ -117,7 +117,8 @@ def train_model(
     model_config: dict | None = None,
     point_to_id: dict | None = None,
     id_to_point: dict | None = None,
-    checkpoint_interval: int = 1000
+    checkpoint_interval: int = 1000,
+    adaptive_lr: bool = False
 ) -> dict[str, list[float]]:
 
     if history is None:
@@ -130,6 +131,14 @@ def train_model(
 
     if checkpoint_interval < 0:
         raise ValueError("Checkpoint interval must be nonnegative")
+
+    first_perfect_epoch = None
+    if adaptive_lr:
+        history.setdefault("learning_rate", [])
+        for epoch, accuracy in enumerate(history["val_accuracy"], start=1):
+            if accuracy == 1.0:
+                first_perfect_epoch = epoch
+                break
 
     best_accuracy, best_loss, best_epoch = best_validation(history)
     if run_dir is not None:
@@ -150,6 +159,9 @@ def train_model(
     criterion = nn.CrossEntropyLoss()
 
     for epoch in range(start_epoch, num_epochs):
+        if adaptive_lr:
+            # Record the rate used for this epoch, before any end-of-epoch change.
+            history["learning_rate"].append(optimizer.param_groups[0]["lr"])
 
         train_loss, train_accuracy = train_epoch(
             model,
@@ -170,6 +182,18 @@ def train_model(
         history["train_accuracy"].append(train_accuracy)
         history["val_loss"].append(val_loss)
         history["val_accuracy"].append(val_accuracy)
+
+        if adaptive_lr:
+            reduce_lr = False
+            if first_perfect_epoch is None and val_accuracy == 1.0:
+                first_perfect_epoch = epoch + 1
+                reduce_lr = True
+            elif first_perfect_epoch is not None and epoch + 1 == first_perfect_epoch + 1000:
+                reduce_lr = True
+            if reduce_lr:
+                for group in optimizer.param_groups:
+                    group["lr"] *= 0.1
+                print(f"Epoch {epoch + 1}: learning rate reduced to {optimizer.param_groups[0]['lr']:.6g}")
 
         if val_accuracy > best_accuracy or (val_accuracy == best_accuracy and val_loss < best_loss):
             best_accuracy, best_loss, best_epoch = val_accuracy, val_loss, epoch + 1
