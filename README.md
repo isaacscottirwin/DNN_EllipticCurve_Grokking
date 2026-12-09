@@ -12,6 +12,19 @@ The saved experiments show that MLPs memorized their training sets without usefu
 
 These are observations on small, fixed curves and mostly one seed, not evidence that the models discovered a general elliptic curve algorithm. **This is an educational research project, not an attack against modern elliptic curve cryptography.** Decryption uses the known private key.
 
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/figures/transformer_grokking.png" alt="Training and validation curves showing delayed generalization" width="100%">
+      <p><em>Delayed generalization (grokking) of elliptic curve addition on E(F_17) with weight decay 1.0.</em></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/figures/error_propagation.png" alt="Neural addition accuracy compared with ElGamal decryption accuracy" width="100%">
+      <p><em>Error propagation from single-step neural addition to composite ElGamal decryption.</em></p>
+    </td>
+  </tr>
+</table>
+
 **Keywords:** Elliptic Curve Cryptography, Deep Learning, Grokking, Transformers, Multilayer Perceptrons, Algorithmic Generalization, Finite Fields, Group Theory, ElGamal Encryption, Discrete Logarithm Problem, AdamW, Weight Decay, Adaptive Learning Rates, Error Propagation, Commutativity, Neural Arithmetic, PyTorch, SageMath.
 
 ## Contents
