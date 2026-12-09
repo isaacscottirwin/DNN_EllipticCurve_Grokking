@@ -1,11 +1,11 @@
 """Apply trained neural netwroks to elliptic curve operations"""
-import torch
-from torch import nn
-from ecc import EllipticCurve
-from crypto import EllipticCurveElGamal
-from torch.utils.data import DataLoader
 from pathlib import Path
 
+import torch
+from crypto import EllipticCurveElGamal
+from ecc import EllipticCurve
+from torch import nn
+from torch.utils.data import DataLoader
 
 
 def neural_addition(
