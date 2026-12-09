@@ -29,6 +29,8 @@ def mod_inverse(a, p):
     where b = a^-1 defined as ab = 1 mod p 
     where p is prime
     """
+    if a % p == 0:
+        raise ZeroDivisionError("Zero has no modular inverse")
     return a**(p-2) % p
 
 def mod_divsion(a, b, p):

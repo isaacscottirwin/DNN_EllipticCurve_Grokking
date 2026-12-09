@@ -106,3 +106,54 @@ def test_scalar_multiplication():
     ]
     for k, point, expected in cases:
         assert curve.scalar_multiplication(k, point) == expected
+
+
+# The complete small group needs only 19 scalar cases and 361 additions.
+def test_fixed_group_table(curve):
+    from conftest import MULTIPLES
+    for i, P in enumerate(MULTIPLES):
+        assert curve.is_point_on_curve(P)
+        assert curve.negate(P) == MULTIPLES[-i % 19]
+        assert curve.scalar_multiplication(i, (5, 1)) == P
+        assert curve.scalar_multiplication(i + 19, (5, 1)) == P
+        for j, Q in enumerate(MULTIPLES):
+            assert curve.addition(P, Q) == MULTIPLES[(i + j) % 19]
+    # Independently count solutions of the defining equation.
+    points = {None} | {(x, y) for x in range(17) for y in range(17)
+                       if y*y % 17 == (x*x*x + 2*x + 2) % 17}
+    assert points == set(MULTIPLES)
+
+
+def test_edges_and_identities(curve):
+    import pytest
+    P, Q, R = (5, 1), (6, 3), (10, 6)
+    assert curve.addition(curve.addition(P, Q), R) == (16, 13)
+    assert curve.addition(P, curve.addition(Q, R)) == (16, 13)
+    assert curve.scalar_multiplication(7, None) is None
+    assert curve.addition((22, 18), Q) == (10, 6)
+    assert curve.is_point_on_curve((22, 18))
+    assert curve.negate((22, 18)) == (5, 16)
+    assert curve.scalar_multiplication(10**12, P) == (0, 6)  # 10**12 % 19 = 7
+    with pytest.raises(ValueError):
+        curve.scalar_multiplication(-1, P)
+    two_torsion = EllipticCurve(1, 0, 5)
+    assert two_torsion.addition((0, 0), (0, 0)) is None
+    assert two_torsion.negate((0, 0)) == (0, 0)
+
+
+def test_invalid_curves():
+    import pytest
+    for A, B, p in [(2, 2, 3), (2, 2, 15), (0, 0, 17)]:
+        with pytest.raises(ValueError):
+            EllipticCurve(A, B, p)
+
+
+def test_noninvertible_zero():
+    import pytest
+    for zero in [0, 17, -17]:
+        with pytest.raises(ZeroDivisionError):
+            mod_inverse(zero, 17)
+        with pytest.raises(ZeroDivisionError):
+            mod_divsion(3, zero, 17)
+    assert mod_inverse(-3, 17) == 11
+    assert mod_divsion(-6, 3, 17) == 15

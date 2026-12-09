@@ -170,18 +170,68 @@ Timeouts raise `TimeoutError`; a missing Sage executable or failed calculation
 raises `RuntimeError`. Existing arithmetic methods are unchanged, including
 their performance characteristics; only the two order methods use SageMath.
 
-The decorator-free pytest tests in `tests/test_ecc_orders.py` compare small
-curve orders with exhaustive enumeration and point orders with repeated
-addition, and check published secp256k1 and P-256 orders from
-[SEC 2](https://www.secg.org/sec2-v2.pdf). They also cover invalid inputs and
-subprocess failures. Five integration tests explicitly skip if Sage is absent;
-the remaining tests still run. Enumeration is used only as a tiny-field test
-oracle. See the [Sage finite-field curve reference](https://doc.sagemath.org/html/en/reference/arithmetic_curves/sage/schemes/elliptic_curves/ell_finite_field.html)
-for its built-in algorithms.
+The default test suite uses fixed small-curve vectors and CPU-only tensors.
+Run it with the existing environment:
 
-Verified locally on 2026-12-08 with Python 3.12 in the existing venv and external
-SageMath 10.9: `python -m pytest tests -v` completed with **22 passed**, including
-all five Sage integration tests and both 256-bit curve test vectors.
+```bash
+.venv/bin/python -m pytest -q --durations=5
+```
+
+Real Sage subprocess tests are opt-in, since repeated startup and 256-bit order
+calculations do not fit the fast-suite runtime target:
+
+```bash
+.venv/bin/python -m pytest -m sage tests/test_ecc_orders.py -v
+```
+
+The default suite stubs only the external Sage order lookup with known values;
+it tests argument transport and failure handling but does not verify installed
+Sage execution. The optional tests check independently counted curve orders,
+fixed point orders, and the existing SEC 2 large-curve vectors.
+
+### Review and test scope (2026-12-08)
+
+Reviewed all ten source modules: `ecc`, `crypto`, `data`, `evaluate`, `model`,
+`train`, `visualize`, `main`, `utils`, and `check_env`.
+
+- ECC: fixed 19-point group table, modular arithmetic, identities, infinity,
+  order-two doubling, coordinate reduction, invalid curves and negative scalars.
+- Crypto: fixed key/ciphertext vectors, proper subgroup and generator checks,
+  every plaintext point on the tiny curve, UTF-8 encoding/recovery and decoding errors.
+- Data/evaluation: shapes, independently checked labels, repeatable seeds,
+  nonoverlapping splits, deterministic neural-operation mock, exact accuracy
+  fractions, valid/invalid text recovery.
+- Models/training: one forward pass per architecture; one tiny CPU epoch and
+  checkpoint round trip, including optimizer state. No convergence tests.
+- CLI/plots: argument parsing and one headless PNG smoke test. No full experiment.
+
+**Only implementation change:** `ecc.mod_inverse` now raises `ZeroDivisionError`
+for zero modulo p; previously it silently returned 0. This also fixes division
+by zero through `mod_divsion`. The regression failed before the fix.
+
+Remaining limitations/preconditions were left unchanged:
+
+- `mod_inverse` assumes a prime modulus and computes the full power before
+  reduction; large-field arithmetic can be expensive.
+- Arithmetic generally assumes valid curve points. Infinity addition returns
+  its other argument unchanged, so callers should use canonical coordinates
+  when passing points into dictionary-based encoding or neural evaluation.
+- Decryption assumes a valid private key and ciphertext; it does not validate
+  arbitrary external ciphertext inputs.
+- Training/evaluation loaders must be nonempty (otherwise averages divide by
+  zero). `main` checks its splits, but direct helper callers must enforce this.
+  A zero-sample decryption dataset also lacks the usual `(0, 3)` input shape.
+- The Transformer has no positional encoding and mean-pools tokens, making it
+  insensitive to token order. That fits addition; it limits ordered tasks.
+- Generator selection repeatedly starts Sage, and point enumeration/heatmaps
+  scale poorly with field size. These performance choices were not changed.
+- CLI run names omit some settings (e.g. Transformer heads/dropout), so runs
+  differing only in those settings can share an output directory. Use distinct
+  `--output_dir` values. Existing plotting calls may block in interactive backends.
+- Older introductory README sections still describe some implemented features
+  as planned; documentation cleanup is outside this test change.
+
+Existing user changes to `visualize.py` and the untracked `main.py` were preserved.
 
 ## Dataset generation
 

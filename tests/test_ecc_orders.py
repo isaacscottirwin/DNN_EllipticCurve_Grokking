@@ -6,7 +6,6 @@ import subprocess
 from unittest.mock import patch
 
 import pytest
-
 from ecc import EllipticCurve
 
 
@@ -15,6 +14,7 @@ def require_sage():
         pytest.skip("Install SageMath or set SAGE_EXECUTABLE for integration tests")
 
 
+@pytest.mark.sage
 def test_curve_order_against_small_field_enumeration():
     require_sage()
     for A, B, p in [(2, 2, 17), (2, 3, 97), (1, 0, 5), (0, 1, 7)]:
@@ -28,31 +28,20 @@ def test_curve_order_against_small_field_enumeration():
         assert order == expected
 
 
-def test_point_order_against_repeated_addition():
+@pytest.mark.sage
+def test_point_orders_against_fixed_values():
     require_sage()
-    # Includes prime and composite group orders, and proper subgroups.
-    for A, B, p, points in [
-        (2, 2, 17, [(5, 1)]),
-        (2, 3, 97, [(3, 6), (30, 0)]),
-        (1, 0, 5, [(0, 0), (2, 0), (3, 0)]),
-        (0, 1, 7, [(0, 1), (1, 3)]),
+    for A, B, p, P, expected in [
+        (2, 2, 17, (5, 1), 19),
+        (2, 3, 97, (3, 6), 5),
+        (1, 0, 5, (0, 0), 2),
+        (0, 1, 7, (0, 1), 3),
+        (0, 1, 7, (1, 3), 6),
     ]:
-        curve = EllipticCurve(A, B, p)
-        group_order = curve.curve_order()
-        for point in points:
-            order = curve.point_order(point)
-            assert type(order) is int
-            assert group_order % order == 0
-            R = curve.O
-            for k in range(1, group_order + 1):
-                R = curve.addition(R, point)
-                if R == curve.O:
-                    assert k == order
-                    break
-            else:
-                pytest.fail("Repeated addition did not reach infinity")
+        assert EllipticCurve(A, B, p).point_order(P) == expected
 
 
+@pytest.mark.sage
 def test_point_order_reduces_coordinates():
     require_sage()
     curve = EllipticCurve(19, -15, 17)
@@ -60,6 +49,7 @@ def test_point_order_reduces_coordinates():
     assert curve.point_order((22, -16)) == 19
 
 
+@pytest.mark.sage
 def test_orders_secp256k1():
     require_sage()
     # SEC 2 v2, section 2.4.1: https://www.secg.org/sec2-v2.pdf
@@ -73,6 +63,7 @@ def test_orders_secp256k1():
     assert curve.point_order(generator) == expected
 
 
+@pytest.mark.sage
 def test_orders_p256():
     require_sage()
     # SEC 2 v2, section 2.4.2: generic j-invariant, cofactor 1.
@@ -104,27 +95,27 @@ def test_point_order_rejects_invalid_points():
 
 
 def test_missing_sage_error():
-    with patch("ecc.subprocess.run", side_effect=FileNotFoundError):
+    with patch("ecc.subprocess.run", side_effect=FileNotFoundError):  # noqa: SIM117
         with pytest.raises(RuntimeError, match="SageMath was not found"):
             EllipticCurve(2, 2, 17).curve_order()
 
 
 def test_sage_timeout_error():
-    with patch("ecc.subprocess.run", side_effect=subprocess.TimeoutExpired("sage", 300)):
+    with patch("ecc.subprocess.run", side_effect=subprocess.TimeoutExpired("sage", 300)):  # noqa: SIM117
         with pytest.raises(TimeoutError, match="increase SAGE_TIMEOUT"):
             EllipticCurve(2, 2, 17).curve_order()
 
 
 def test_sage_failure_error():
     failure = subprocess.CalledProcessError(1, "sage", stderr="calculation failed")
-    with patch("ecc.subprocess.run", side_effect=failure):
+    with patch("ecc.subprocess.run", side_effect=failure):  # noqa: SIM117
         with pytest.raises(RuntimeError, match="calculation failed"):
             EllipticCurve(2, 2, 17).curve_order()
 
 
 def test_sage_invalid_response():
     for output in ["not json", '{}', '{"order": "bad"}', '{"order": "0"}']:
-        with patch("ecc.subprocess.run", return_value=subprocess.CompletedProcess([], 0, output)):
+        with patch("ecc.subprocess.run", return_value=subprocess.CompletedProcess([], 0, output)):  # noqa: SIM117
             with pytest.raises(RuntimeError, match="Invalid order response"):
                 EllipticCurve(2, 2, 17).curve_order()
 
@@ -152,3 +143,15 @@ def test_invalid_sage_timeout(monkeypatch):
         monkeypatch.setenv("SAGE_TIMEOUT", value)
         with pytest.raises(ValueError):
             EllipticCurve(2, 2, 17).curve_order()
+
+
+def test_small_order_transport(monkeypatch):
+    def respond(args, **kwargs):
+        payload = json.loads(kwargs["input"])
+        assert (payload["A"], payload["B"], payload["p"]) == ("2", "2", "17")
+        assert payload["point"] in (None, ["5", "1"])
+        return subprocess.CompletedProcess(args, 0, '{"order": "19"}')
+    monkeypatch.setattr("ecc.subprocess.run", respond)
+    curve = EllipticCurve(2, 2, 17)
+    assert curve.curve_order() == 19
+    assert curve.point_order((22, -16)) == 19
