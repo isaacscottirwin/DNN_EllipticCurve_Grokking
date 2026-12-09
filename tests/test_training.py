@@ -45,3 +45,55 @@ def test_one_epoch_and_checkpoint(tmp_path):
         for key in old:
             torch.testing.assert_close(old[key], new[key])
     assert evaluate(restored, loader, torch.nn.CrossEntropyLoss(), cpu) == (loss, accuracy)
+
+
+def test_best_periodic_and_resume(tmp_path, monkeypatch):
+    import train
+    model = torch.nn.Linear(1, 1)
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+    metrics = iter([(0.9, 0.5), (0.8, 0.8), (0.4, 0.8), (0.1, 0.7)])
+    monkeypatch.setattr(train, "train_epoch", lambda *args: (1.0, 0.0))
+    monkeypatch.setattr(train, "evaluate", lambda *args: next(metrics))
+    options = dict(run_dir=tmp_path, model_config={"name": "tiny"},
+                   point_to_id={None: 0}, id_to_point={0: None}, checkpoint_interval=2)
+    history = train.train_model(model, None, None, optimizer, 4, torch.device("cpu"), **options)
+    best_path = tmp_path / "best_checkpoint.pt"
+    best = torch.load(best_path, weights_only=True)
+    assert best["epoch"] == 3  # equal accuracy, lower loss
+    assert train.best_validation(best["history"]) == (0.8, 0.4, 3)
+    assert sorted(p.name for p in tmp_path.glob("checkpoint_epoch_*.pt")) == [
+        "checkpoint_epoch_2.pt", "checkpoint_epoch_4.pt"]
+    assert len(history["val_loss"]) == 4
+
+    # Resume from before the best model: a tie with higher loss cannot replace it.
+    loaded = train.load_checkpoint(model, optimizer, str(tmp_path / "checkpoint_epoch_2.pt"), torch.device("cpu"))
+    assert loaded[2:6] == (2, options["model_config"], options["point_to_id"], options["id_to_point"])
+    original = best_path.read_bytes()
+    metrics = iter([(0.6, 0.8), (0.4, 0.8), (0.05, 0.7)])
+    resumed = train.train_model(model, None, None, optimizer, 5, torch.device("cpu"),
+                               start_epoch=loaded[2], history=loaded[-1], **options)
+    assert best_path.read_bytes() == original
+    assert not (tmp_path / "checkpoint_epoch_5.pt").exists()
+
+    # Absolute epoch 6 triggers periodic saving; higher accuracy wins even with higher loss.
+    metrics = iter([(0.9, 0.9)])
+    train.train_model(model, None, None, optimizer, 6, torch.device("cpu"),
+                      start_epoch=5, history=resumed, **options)
+    best = torch.load(best_path, weights_only=True)
+    assert best["epoch"] == 6
+    assert (tmp_path / "checkpoint_epoch_6.pt").exists()
+    assert train.load_checkpoint(model, optimizer, str(best_path), torch.device("cpu"))[-1] == resumed
+
+
+def test_legacy_history_preserves_best_and_periodic_can_be_disabled(tmp_path, monkeypatch):
+    import train
+    model = torch.nn.Linear(1, 1)
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+    history = {"train_loss": [1.0, 1.0], "train_accuracy": [0.1, 0.1],
+               "val_loss": [0.2, 0.8], "val_accuracy": [0.9, 0.5]}
+    monkeypatch.setattr(train, "train_epoch", lambda *args: (1.0, 0.1))
+    monkeypatch.setattr(train, "evaluate", lambda *args: (0.3, 0.8))
+    train.train_model(model, None, None, optimizer, 3, torch.device("cpu"),
+                      start_epoch=2, history=history, run_dir=tmp_path, checkpoint_interval=0)
+    assert train.best_validation(history) == (0.9, 0.2, 1)
+    assert list(tmp_path.iterdir()) == []  # Cannot recreate missing epoch-1 weights.

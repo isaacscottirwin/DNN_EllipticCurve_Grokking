@@ -17,6 +17,24 @@ from sklearn.decomposition import PCA
 from torch import nn
 
 
+def rolling_average(values, window=100):
+    """Trailing means, using available epochs until the window is full."""
+    values = np.asarray(values, dtype=float)
+    if window <= 0:
+        raise ValueError("Window must be positive")
+    cumulative = np.concatenate(([0.0], np.cumsum(values)))
+    ends = np.arange(1, len(values) + 1)
+    starts = np.maximum(0, ends - window)
+    return (cumulative[ends] - cumulative[starts]) / (ends - starts)
+
+
+def plot_smoothed(epochs, values, label):
+    """Draw raw and trailing-average curves in the same color."""
+    line, = plt.plot(epochs, values, alpha=0.25)
+    plt.plot(epochs, rolling_average(values), color=line.get_color(),
+             linewidth=2, label=label)
+
+
 def plot_training_history(
     history: dict[str, list[float]],
     title: str,
@@ -35,8 +53,8 @@ def plot_training_history(
 
     # Accuracy
     plt.subplot(1, 2, 1)
-    plt.plot(epochs, train_accuracy, label="Training Accuracy")
-    plt.plot(epochs, val_accuracy, label="Validation Accuracy")
+    plot_smoothed(epochs, train_accuracy, "Training Accuracy")
+    plot_smoothed(epochs, val_accuracy, "Validation Accuracy")
     plt.xlabel("Epoch")
     plt.ylabel(r"$\text{Accuracy} = \frac{\text{Correct}}{\text{Total}}$")
     plt.title("Training and Validation Accuracy")
@@ -46,8 +64,8 @@ def plot_training_history(
 
     # Loss
     plt.subplot(1, 2, 2)
-    plt.plot(epochs, train_loss, label="Training Loss")
-    plt.plot(epochs, val_loss, label="Validation Loss")
+    plot_smoothed(epochs, train_loss, "Training Loss")
+    plot_smoothed(epochs, val_loss, "Validation Loss")
     plt.xlabel("Epoch")
     plt.ylabel("Cross-Entropy Loss")
     plt.title("Training and Validation Loss")
@@ -79,7 +97,7 @@ def plot_model_comparison(
         val_accuracy = history["val_accuracy"]
         epochs = range(1, len(val_accuracy) + 1)
 
-        plt.plot(epochs, val_accuracy, label=name)
+        plot_smoothed(epochs, val_accuracy, name)
 
     plt.xlabel("Epoch")
     plt.ylabel("Accuracy")
@@ -95,7 +113,7 @@ def plot_model_comparison(
         val_loss = history["val_loss"]
         epochs = range(1, len(val_loss) + 1)
 
-        plt.plot(epochs, val_loss, label=name)
+        plot_smoothed(epochs, val_loss, name)
 
     plt.xlabel("Epoch")
     plt.ylabel("Cross-Entropy Loss")

@@ -1,5 +1,7 @@
 """Model training, evaluation, and checkpoint management."""
 
+from pathlib import Path
+
 import torch
 from torch import nn
 from torch.optim import Optimizer
@@ -90,6 +92,17 @@ def evaluate(
     return average_loss, accuracy
 
 
+def best_validation(history):
+    """Return best accuracy, its loss, and its one-based epoch."""
+    best_accuracy, best_loss, best_epoch = -float("inf"), float("inf"), 0
+    for epoch, (accuracy, loss) in enumerate(
+        zip(history["val_accuracy"], history["val_loss"]), start=1
+    ):
+        if accuracy > best_accuracy or (accuracy == best_accuracy and loss < best_loss):
+            best_accuracy, best_loss, best_epoch = accuracy, loss, epoch
+    return best_accuracy, best_loss, best_epoch
+
+
 def train_model(
     model: nn.Module,
     train_loader: DataLoader,
@@ -99,7 +112,12 @@ def train_model(
     device: torch.device,
     start_epoch: int = 0,
     history: dict[str, list[float]] | None = None,
-    log_interval: int = 100
+    log_interval: int = 100,
+    run_dir: str | Path | None = None,
+    model_config: dict | None = None,
+    point_to_id: dict | None = None,
+    id_to_point: dict | None = None,
+    checkpoint_interval: int = 1000
 ) -> dict[str, list[float]]:
 
     if history is None:
@@ -109,6 +127,25 @@ def train_model(
             "val_loss": [],
             "val_accuracy": []
         }
+
+    if checkpoint_interval < 0:
+        raise ValueError("Checkpoint interval must be nonnegative")
+
+    best_accuracy, best_loss, best_epoch = best_validation(history)
+    if run_dir is not None:
+        run_dir = Path(run_dir)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        best_path = run_dir / "best_checkpoint.pt"
+        if start_epoch > 0 and best_path.exists():
+            # A periodic checkpoint may precede a better saved model in this run.
+            saved_best = torch.load(best_path, map_location="cpu", weights_only=True)
+            accuracy, loss, epoch = best_validation(saved_best["history"])
+            if accuracy > best_accuracy or (accuracy == best_accuracy and loss < best_loss):
+                best_accuracy, best_loss, best_epoch = accuracy, loss, epoch
+        elif start_epoch > 0 and best_epoch == start_epoch:
+            # An older checkpoint may itself contain the best weights so far.
+            save_checkpoint(model, optimizer, start_epoch, model_config,
+                            point_to_id, id_to_point, history, str(best_path))
 
     criterion = nn.CrossEntropyLoss()
 
@@ -134,6 +171,17 @@ def train_model(
         history["val_loss"].append(val_loss)
         history["val_accuracy"].append(val_accuracy)
 
+        if val_accuracy > best_accuracy or (val_accuracy == best_accuracy and val_loss < best_loss):
+            best_accuracy, best_loss, best_epoch = val_accuracy, val_loss, epoch + 1
+            if run_dir is not None:
+                save_checkpoint(model, optimizer, epoch + 1, model_config,
+                                point_to_id, id_to_point, history, str(best_path))
+
+        if run_dir is not None and checkpoint_interval > 0 and (epoch + 1) % checkpoint_interval == 0:
+            save_checkpoint(model, optimizer, epoch + 1, model_config,
+                            point_to_id, id_to_point, history,
+                            str(run_dir / f"checkpoint_epoch_{epoch + 1}.pt"))
+
         if (epoch + 1) % log_interval == 0 or epoch + 1 == num_epochs:
             print(
                 f"Epoch {epoch + 1}/{num_epochs} | "
@@ -142,6 +190,10 @@ def train_model(
                 f"Val Loss: {val_loss:.4f} | "
                 f"Val Accuracy: {val_accuracy:.4f}"
             )
+
+    if best_epoch:
+        print(f"Best validation accuracy: {best_accuracy:.2%} at epoch {best_epoch} "
+              f"(loss: {best_loss:.4f})")
 
     return history
 
@@ -169,7 +221,6 @@ def save_checkpoint(
 
     torch.save(checkpoint, filepath)
 
-    print(f"Checkpoint saved to {filepath}")
 
 
 def load_checkpoint(

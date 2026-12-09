@@ -1,6 +1,7 @@
 """Run elliptic curve grokking experiments."""
 
 import argparse
+import copy
 import json
 import random
 from pathlib import Path
@@ -15,13 +16,14 @@ from data import (
     generate_decryption_dataset,
     generate_discrete_log_dataset,
     split_dataset,
+    split_addition_dataset,
 )
 from ecc import EllipticCurve
 from evaluate import evaluate_decryption, evaluate_text_decryption
 from model import MLP, Transformer
 from torch import nn
 from torch.utils.data import DataLoader
-from train import evaluate, load_checkpoint, save_checkpoint, train_model
+from train import best_validation, evaluate, load_checkpoint, save_checkpoint, train_model
 from visualize import (
     plot_addition_heatmap,
     plot_decryption_results,
@@ -69,6 +71,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batch_size", type=int, default=64)
     parser.add_argument("--num_epochs", type=int, default=10_000)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--split_mode", choices=["random", "commutative"], default="random")
 
     # Evaluation parameters
     parser.add_argument(
@@ -81,6 +84,7 @@ def parse_args() -> argparse.Namespace:
     # Checkpoint configuration
     parser.add_argument("--checkpoint", type=str, default=None)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--checkpoint_interval", type=int, default=1000)
     parser.add_argument("--output_dir", type=str, default="runs")
 
     return parser.parse_args()
@@ -149,6 +153,12 @@ def main() -> None:
     if args.num_decryption_samples <= 0:
         raise ValueError("Number of decryption samples must be positive")
 
+    if args.checkpoint_interval < 0:
+        raise ValueError("Checkpoint interval must be nonnegative")
+
+    if args.experiment == "discrete_log" and args.split_mode == "commutative":
+        raise ValueError("Commutative splitting requires an addition dataset")
+
     # Initialize randomness and device
     set_seed(args.seed)
 
@@ -192,11 +202,14 @@ def main() -> None:
         num_classes = n
 
     # Split dataset
-    train_dataset, val_dataset, test_dataset = split_dataset(
-        dataset,
-        args.train_fraction,
-        args.seed
-    )
+    if args.split_mode == "commutative":
+        train_dataset, val_dataset, test_dataset = split_addition_dataset(
+            dataset, args.train_fraction, args.seed
+        )
+    else:
+        train_dataset, val_dataset, test_dataset = split_dataset(
+            dataset, args.train_fraction, args.seed
+        )
 
     if min(
         len(train_dataset),
@@ -297,6 +310,10 @@ def main() -> None:
             device
         )
 
+        # Older checkpoints used random splitting.
+        if saved_config.get("split_mode", "random") != args.split_mode:
+            raise ValueError("Checkpoint configuration mismatch: split_mode")
+
         # Verify checkpoint compatibility
         config_keys = [
             "model",
@@ -336,20 +353,6 @@ def main() -> None:
                 "Requested epochs cannot be less than completed epochs"
             )
 
-    # Train from scratch or resume
-    if args.checkpoint is None or args.resume:
-        history = train_model(
-            model=model,
-            train_loader=train_loader,
-            val_loader=val_loader,
-            optimizer=optimizer,
-            num_epochs=args.num_epochs,
-            device=device,
-            start_epoch=start_epoch,
-            history=history,
-            log_interval=args.log_interval
-        )
-
     # Create output directory
     output_dir = Path(args.output_dir)
 
@@ -362,12 +365,34 @@ def main() -> None:
         f"lr{args.learning_rate}_"
         f"wd{args.weight_decay}_"
         f"fraction{args.train_fraction}_"
-        f"epochs{len(history['train_loss'])}_"
+        f"epochs{args.num_epochs}_"
         f"seed{args.seed}"
     )
 
-    run_dir = output_dir / run_name
+    if args.split_mode == "commutative":
+        run_name += "_commutative"
+
+    run_dir = Path(args.checkpoint).parent if args.checkpoint else output_dir / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
+
+    # Train from scratch or resume
+    if args.checkpoint is None or args.resume:
+        history = train_model(
+            model=model,
+            train_loader=train_loader,
+            val_loader=val_loader,
+            optimizer=optimizer,
+            num_epochs=args.num_epochs,
+            device=device,
+            start_epoch=start_epoch,
+            history=history,
+            log_interval=args.log_interval,
+            run_dir=run_dir,
+            model_config=model_config,
+            point_to_id=point_to_id,
+            id_to_point=id_to_point,
+            checkpoint_interval=args.checkpoint_interval
+        )
 
     # Save checkpoint
     checkpoint_path = run_dir / "checkpoint.pt"
@@ -394,7 +419,7 @@ def main() -> None:
         device
     )
 
-    print("\nTest Results")
+    print("\nFinal Model Test Results")
     print(f"Test loss: {test_loss:.4f}")
     print(f"Test accuracy: {test_accuracy:.2%}")
 
@@ -405,6 +430,34 @@ def main() -> None:
         "test_loss": test_loss,
         "test_accuracy": test_accuracy
     }
+
+    # Keep the legacy top-level test metrics for the final/loaded model.
+    results["final"] = {
+        "epoch": len(history["train_loss"]),
+        "test_loss": test_loss,
+        "test_accuracy": test_accuracy
+    }
+    results["best"] = None
+    best_path = run_dir / "best_checkpoint.pt"
+    if best_path.exists():
+        best_checkpoint = torch.load(best_path, map_location=device, weights_only=True)
+        best_model = copy.deepcopy(model)
+        best_model.load_state_dict(best_checkpoint["model_state_dict"])
+        best_test_loss, best_test_accuracy = evaluate(best_model, test_loader, criterion, device)
+        best_accuracy, best_loss, best_epoch = best_validation(best_checkpoint["history"])
+        results["best"] = {
+            "epoch": best_epoch,
+            "val_accuracy": best_accuracy,
+            "val_loss": best_loss,
+            "test_loss": best_test_loss,
+            "test_accuracy": best_test_accuracy
+        }
+        print(f"\nBest Model Test Results (epoch {best_epoch})")
+        print(f"Test loss: {best_test_loss:.4f}")
+        print(f"Test accuracy: {best_test_accuracy:.2%}")
+        del best_model, best_checkpoint
+    else:
+        print("Best checkpoint unavailable; historical best weights were not saved.")
 
     # Experiment 3: Neural decryption
     if args.experiment == "decryption":

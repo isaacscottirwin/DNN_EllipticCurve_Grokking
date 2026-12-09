@@ -57,3 +57,33 @@ def test_split():
     assert sorted(functools.reduce(operator.iadd, indices, [])) == list(range(11))
     assert indices == [p.indices for p in split_dataset(dataset, 0.5, 42)]
     assert indices != [p.indices for p in split_dataset(dataset, 0.5, 43)]
+
+
+def test_commutative_split(curve):
+    from data import split_addition_dataset
+    dataset, _, _ = generate_addition_data_set(curve)
+    original = [tensor.clone() for tensor in dataset.tensors]
+    parts = split_addition_dataset(dataset, 0.4, 42)
+    indices = [index for part in parts for index in part.indices]
+    assert sorted(indices) == list(range(len(dataset)))
+    owners = {}
+    for owner, part in enumerate(parts):
+        assert isinstance(part, torch.utils.data.Subset)
+        assert part.dataset is dataset
+        for index in part.indices:
+            pair, _ = dataset[index]
+            owners[tuple(pair.tolist())] = owner
+    for (p, q), owner in owners.items():
+        assert owners[q, p] == owner
+    assert sum(p == q for p, q in owners) == 19
+    for part, fraction in zip(parts, [0.4, 0.3, 0.3]):
+        assert abs(len(part) / len(dataset) - fraction) < 0.03
+    assert all(torch.equal(before, after) for before, after in zip(original, dataset.tensors))
+
+
+def test_commutative_split_reproducibility(curve):
+    from data import split_addition_dataset
+    dataset, _, _ = generate_addition_data_set(curve)
+    indices = [part.indices for part in split_addition_dataset(dataset, 0.4, 42)]
+    assert indices == [part.indices for part in split_addition_dataset(dataset, 0.4, 42)]
+    assert indices != [part.indices for part in split_addition_dataset(dataset, 0.4, 43)]

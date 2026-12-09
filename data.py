@@ -4,7 +4,7 @@ import numpy as np
 import torch
 from crypto import EllipticCurveElGamal
 from ecc import EllipticCurve
-from torch.utils.data import TensorDataset, random_split
+from torch.utils.data import Subset, TensorDataset, random_split
 
 
 def enumerate_points(curve: EllipticCurve):
@@ -96,3 +96,28 @@ def split_dataset(dataset, train_fraction, seed):
         generator=generator
     )
     return train, val, test
+
+
+def split_addition_dataset(dataset, train_fraction, seed):
+    """Keep both orders of each point pair in the same subset."""
+    groups = {}
+    for index, (pair, _) in enumerate(dataset):
+        p_id, q_id = pair.tolist()
+        key = (min(p_id, q_id), max(p_id, q_id))
+        groups.setdefault(key, []).append(index)
+
+    groups = list(groups.values())
+    generator = torch.Generator().manual_seed(seed)
+    order = torch.randperm(len(groups), generator=generator).tolist()
+    N_train = int(len(groups) * train_fraction)
+    N_val = (len(groups) - N_train) // 2
+
+    subsets = []
+    for group_ids in [order[:N_train], order[N_train:N_train + N_val],
+                      order[N_train + N_val:]]:
+        indices = []
+        for group_id in group_ids:
+            indices.extend(groups[group_id])
+        subsets.append(Subset(dataset, indices))
+
+    return subsets[0], subsets[1], subsets[2]
