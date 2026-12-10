@@ -6,9 +6,11 @@
 
 **Brigham Young University — CS 474 Deep Learning, Fall 2026**
 
-Can a neural network learn the group operation of an elliptic curve over a finite field, rather than only memorize its addition table? This project compares multilayer perceptrons (MLPs) and Transformer encoders on exact, programmatically generated arithmetic datasets. It investigates delayed generalization (**grokking**), weight decay, commutativity-related data leakage, post-generalization instability, and the composition of learned addition into elliptic curve ElGamal decryption.
+Can a neural network learn the group operation of an elliptic curve over a finite field, rather than only memorize its addition table? This project compares multilayer perceptrons (MLPs) and Transformer encoders on exact, programmatically generated arithmetic datasets. It investigates delayed generalization (**grokking**), weight decay, commutativity-related data leakage, post-generalization instability, the composition of learned addition into elliptic curve ElGamal decryption, and Fourier/SVD analysis of learned point embeddings.
 
 The saved experiments show that MLPs memorized their training sets without useful held-out addition accuracy, while suitable Transformers generalized after long periods of memorization. Generalization also occurred when reversed pairs were kept in the same split. A simple learning-rate reduction stabilized the successful p=17 experiment, although larger-curve runs still showed imperfections. One Transformer recovered an entire chapter of *Pride and Prejudice* exactly. In the error-propagation experiment, **99.45% overall addition accuracy produced only 73% decryption accuracy** for one checkpoint.
+
+Embedding analysis also found 86.92% of the successful adaptive model’s centered energy in three Fourier frequency pairs, although its original 2D SVD projection did not form a simple circle. A second generalized Transformer concentrated 98.51% in two pairs. Read the [final project report](REPORT.md) for the experimental story.
 
 These are observations on small, fixed curves and mostly one seed, not evidence that the models discovered a general elliptic curve algorithm. **This is an educational research project, not an attack against modern elliptic curve cryptography.** Decryption uses the known private key.
 
@@ -25,7 +27,7 @@ These are observations on small, fixed curves and mostly one seed, not evidence 
   </tr>
 </table>
 
-**Keywords:** Elliptic Curve Cryptography, Deep Learning, Grokking, Transformers, Multilayer Perceptrons, Algorithmic Generalization, Finite Fields, Group Theory, ElGamal Encryption, Discrete Logarithm Problem, AdamW, Weight Decay, Adaptive Learning Rates, Error Propagation, Commutativity, Neural Arithmetic, PyTorch, SageMath.
+**Keywords:** Elliptic Curve Cryptography, Deep Learning, Grokking, Transformers, Multilayer Perceptrons, Algorithmic Generalization, Finite Fields, Group Theory, ElGamal Encryption, Discrete Logarithm Problem, AdamW, Weight Decay, Adaptive Learning Rates, Error Propagation, Commutativity, Neural Arithmetic, Fourier Analysis, SVD, Learned Embeddings, PyTorch, SageMath.
 
 ## Contents
 
@@ -34,6 +36,9 @@ These are observations on small, fixed curves and mostly one seed, not evidence 
 - [Datasets and splitting](#datasets-and-splitting)
 - [Models and training](#models-and-training)
 - [Experiments and results](#experiments-and-results)
+- [Fourier and SVD embedding analysis](#experiment-10-fourier-and-svd-embedding-analysis)
+- [Running embedding analysis](#running-embedding-analysis)
+- [Final project report](REPORT.md)
 - [Key findings](#key-findings)
 - [Installation and environment](#installation-and-environment)
 - [Running the experiments](#running-the-experiments)
@@ -409,6 +414,83 @@ $$
 
 The plot includes $y=x$ and independent-error reference curves $y=x^n$ for n=3, 5, and 7. They are **not exact predictions of decryption accuracy**. Double-and-add has a variable number of calls; their inputs do not sample the addition table uniformly. Some operations may matter much more than others, systematic errors can be correlated, and a correct final answer can occasionally occur despite an intermediate error. These are plausible explanations for the disproportionate degradation, not mechanisms established through operation-level tracing in this project.
 
+### Experiment 10: Fourier and SVD embedding analysis
+
+**Question:** Did generalization coincide with a representation related to the cyclic group structure? The saved `runs/embedding_analysis/run_1/` analysis covers **16 trained checkpoints and two random baselines**, concentrating on R8's adaptive, commutative run, with R0's memorizing MLP and an R10 checkpoint for comparison. It performs no training.
+
+For p=17, A=B=2, the 19-point group is cyclic. With generator G=(0,6), the script reorders rows using the checkpoint's mappings as the identity, G, 2G, …, 18G. These scalar indices are **not the arbitrary point IDs**. A Fourier character satisfies
+
+$$
+\chi_m(k)=e^{2\pi i mk/19},\qquad \chi_m(k+j)=\chi_m(k)\chi_m(j).
+$$
+
+The script subtracts the mean embedding vector and computes the SVD of the centered matrix. It uses the first two or three singular components for projections, and squared singular values for explained variance. Original points are never normalized onto a circle.
+
+An orthonormal NumPy FFT runs along the group-element axis. Energy is the sum of squared coefficient magnitudes across embedding dimensions, divided by total energy. Combining frequencies m and 19−m gives nine nonzero pairs. The uniform reference assigns 1/9 to each pair; seeded, newly initialized models provide empirical baselines.
+
+| Snapshot | Validation accuracy | Top pair energy | Top two | Top three |
+|---|---:|---:|---:|---:|
+| Random embeddings | Not evaluated | 12.50% | 24.90% | 37.09% |
+| R0 MLP, epoch 10,000 | 0% | 13.54% | 26.24% | 38.59% |
+| R8 Transformer, epoch 1,000 | 0% | 13.46% | 25.61% | 37.55% |
+| R8, epoch 5,000 | 6.35% | 33.61% | 60.18% | 71.91% |
+| R8, epoch 7,000 | 92.06% | 32.87% | 63.49% | 88.22% |
+| R8 final, epoch 15,000 | 100% | 31.95% | 62.47% | **86.92%** |
+| R10 periodic, epoch 30,000 | 100% | 53.21% | **98.51%** | 98.96% |
+
+![Original SVD projections before and after grokking](docs/figures/embedding_svd.png)
+
+*R8 at epochs 1,000 and 15,000. Neither original 2D projection forms a simple circle in scalar order.*
+
+![Fourier spectra before and after grokking](docs/figures/embedding_fourier.png)
+
+*R8's final strongest pairs are 7, 8, and 2, containing 31.95%, 30.52%, and 24.46% of energy. R10's strongest pairs are 6 and 8. Frequency labels depend on the generator.*
+
+![Fourier concentration over training](docs/figures/embedding_concentration.png)
+
+![Validation accuracy and Fourier concentration](docs/figures/embedding_accuracy.png)
+
+*All time-series comparisons use R8 only. Fourier concentration grows before perfect validation, but is not monotonic: top-three energy reaches 89.59% at epoch 8,000 and ends at 86.92% while validation remains perfect.*
+
+Retaining only the strongest frequency pairs, zeroing the other coefficients, and applying the inverse FFT measures reconstruction quality. Relative Frobenius error is the norm of the residual divided by the norm of the original centered matrix. R8's final errors for one/two/three pairs are **0.825 / 0.613 / 0.362**. R10's two-pair error is **0.122**. Energy captured and relative norm error are different quantities; the latter equals the square root of the omitted energy fraction.
+
+![Fourier reconstruction error](docs/figures/embedding_reconstruction.png)
+
+![MLP Transformer and random embedding comparison](docs/figures/embedding_comparison.png)
+
+*The two seeded random embedding baselines coincide because their embedding dimensions and initialization seeds match. They are not independent random trials or recovered original training initializations.*
+
+**Interpretation and limitations.** Multiple Fourier modes can occupy several dimensions: R8's first two SVD components explain only 36.49% of variance, versus 87.66% for its first six. Its original 2D angular group-law RMS error is 1.225, and R10's is 1.180; an exact character would give zero. Thus the angular check does not establish a clean group representation in that projection. The script tests all 361 pairs after removing the identity's angular offset, compares all nonzero characters (including reflections), and flags near-zero radii as unreliable. Zero-energy inputs receive zero spectra and undefined angular metrics.
+
+Concentration on a few group characters is evidence consistent with learned algebraic structure, not proof of the network's full addition algorithm. Fourier-filtered plots deliberately impose restricted frequencies: a circle in those reconstructions is not independent evidence. These observations allow negative results and do not establish causation or a universal concentration threshold.
+
+#### Running embedding analysis
+
+From the repository directory, with existing local addition checkpoints:
+
+```bash
+.venv/bin/python embedding_analysis.py
+# Optional explicit selection settings:
+.venv/bin/python embedding_analysis.py --runs_dir runs --num_checkpoints 16 --seed 42
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `--runs_dir` | Script directory's `runs/` | Search saved experiment directories |
+| `--num_checkpoints` | 16 | Trained-checkpoint budget, minimum 7; up to two random baselines are additional |
+| `--seed` | 42 | Random baseline initialization seed |
+
+Selection uses saved histories, prioritizing the commutative adaptive Transformer and choosing observed validation levels plus epoch coverage. Fewer checkpoints are used if insufficient eligible files exist. The current CLI restricts analysis to p=17, A=B=2. Numerical helpers support other small odd-order cyclic groups, but the experiment discovery would need extending. Device selection is automatic; the FFT and SVD run in NumPy on CPU. Plotting uses the nonblocking Agg backend. Sage is not required for this script's enumerated generator check.
+
+Each invocation creates a fresh `runs/embedding_analysis/run_N/` containing:
+
+- `results.csv`: checkpoint metadata, saved accuracies, energy concentration, SVD variance, reconstruction errors, and angular consistency/character-fit metrics.
+- `experiment.json`: curve, generator, seed, device, selection, baseline configurations, and interpretation notes.
+- Per-checkpoint directories: original 2D/3D SVD plots, spectra, explicitly labeled Fourier-filtered plots, `metrics.json`, and `arrays.npz` with centered embeddings, coefficients, spectra, singular values, reconstructions, and scalar-to-ID ordering.
+- Eight combined figures: SVD and Fourier before/after comparisons, concentration over time, accuracy alongside concentration, concentration versus accuracy, group-law error over time, reconstruction errors, and architecture comparisons.
+
+Existing checkpoints and experimental outputs are not overwritten. See [REPORT.md](REPORT.md) for the project narrative.
+
 ## Key findings
 
 - The tested MLPs memorized addition examples but did not generalize usefully to held-out pairs.
@@ -419,6 +501,7 @@ The plot includes $y=x$ and independent-error reference curves $y=x^n$ for n=3, 
 - The discrete-log models memorized their training pairs but did not learn to recover scalars for unseen points.
 - Perfect addition supported successful neural decryption with a known key, including exact chapter recovery.
 - High average addition accuracy alone was insufficient to guarantee reliable decryption.
+- Generalized embeddings concentrated energy in a few group Fourier modes; original 2D projections did not establish an exact circular representation.
 
 ## Installation and environment
 
@@ -747,6 +830,7 @@ Current history/comparison plotting draws faint raw curves and thicker trailing 
 ```text
 DNN_EllipticCurve_Grokking/
 ├── README.md
+├── REPORT.md                    # Final project narrative and selected figures
 ├── requirements.txt
 ├── pytest.ini
 ├── .gitignore
@@ -759,6 +843,7 @@ DNN_EllipticCurve_Grokking/
 ├── visualize.py                 # Histories, comparisons, embedding PCA, heatmaps, bars
 ├── main.py                      # Experiment CLI and checkpoint-compatible evaluation
 ├── error_propagation.py          # Saved-model comparison on common decryption samples
+├── embedding_analysis.py        # Saved-embedding Fourier/SVD and group-law analysis
 ├── utils.py                     # Device selection helper
 ├── check_env.py                  # Environment/device and tiny computation checks
 ├── elgamal_toy.ipynb             # Interactive educational notebook
@@ -767,9 +852,10 @@ DNN_EllipticCurve_Grokking/
 │   └── Pride_and_P.txt
 ├── tests/                       # Mathematical, data, inference, CLI, checkpoint, plot tests
 ├── docs/
-│   └── figures/                 # Nine copied figures used by this README
+│   └── figures/                 # Copied training and embedding-analysis figures
 └── runs/                        # Generated local artifacts; ignored by Git
     ├── <experiment directories>/
+    ├── embedding_analysis/      # Numbered analysis outputs, if generated
     └── error_propagation/
         └── run_1/               # Historical CSV, metadata, and scatter plot, if available
 ```
@@ -860,3 +946,5 @@ For R6, checkpoint-embedded history was used for the 30,000-epoch training discu
 | `docs/figures/error_propagation.png` | `runs/error_propagation/run_1/error_propagation.png` |
 
 Verification limits: the local environment and saved artifacts were inspected, but no fresh dependency installation or new training experiment was performed. Historical hardware and exact repeatability are not fully recorded. The Sage arithmetic-reference landing page could not be retrieved by the documentation-checking tool, although the local Sage import/order check succeeded; its official URL is retained. The numerical findings above describe the supplied saved runs, not guaranteed outcomes of rerunning the commands.
+
+Embedding analysis was checked on **2026-12-10** against `runs/embedding_analysis/run_1/results.csv`, `experiment.json`, and per-checkpoint `arrays.npz`. The six `embedding_*.png` documentation figures are unchanged copies of `svd_before_after.png`, `fourier_before_after.png`, `concentration_over_time.png`, `accuracy_and_concentration.png`, `reconstruction_errors.png`, and `architecture_comparison.png`, respectively (names: `embedding_svd`, `embedding_fourier`, `embedding_concentration`, `embedding_accuracy`, `embedding_reconstruction`, `embedding_comparison`). `commutative_75.png`, used in the report, is copied unchanged from R10’s `training_history.png`.
