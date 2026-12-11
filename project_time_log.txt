@@ -1,0 +1,52 @@
+ELLIPTIC CURVE DEEP LEARNING PROJECT - TIME LOG
+Isaac Irwin
+CS 474 - Deep Learning
+December 6-10, 2026
+
+Sunday, December 6, 2026 (4 hours)
+Learning finite-field arithmetic and elliptic curve fundamentals: 1 hour
+Learning point addition, doubling, inverses, and group structure: 1 hour
+Learning scalar multiplication and the discrete logarithm problem: 1 hour
+Studying the mathematics behind elliptic curve cryptography: 1 hour
+
+Monday, December 7, 2026 (9 hours)
+Project planning, repository setup, and environment configuration: 1 hour
+Implementing elliptic curve arithmetic and point validation: 2 hours
+Implementing scalar multiplication, curve order, and point order: 1 hour
+Learning ElGamal encryption and decryption: 1 hour
+Implementing key generation, encryption, and decryption: 2 hours
+Implementing text encoding and decoding: 1 hour
+Testing and debugging mathematical and cryptographic implementations: 1 hour
+
+Tuesday, December 8, 2026 (12 hours)
+Implementing datasets and point representations: 1 hour
+Implementing MLP and Transformer architectures: 1 hour
+Implementing training, evaluation, checkpointing, and CLI: 2 hours
+Implementing visualization tools: 1 hour
+Running baseline experiments and investigating grokking: 1 hour
+Identifying commutativity leakage and implementing corrected splits: 1 hour
+Investigating training fractions, weight decay, and batch sizes: 1 hour
+Investigating instability and implementing adaptive learning rates: 1 hour
+Implementing neural scalar multiplication and ElGamal decryption: 1 hour
+Testing text recovery using Pride and Prejudice: 1 hour
+Setting up larger-curve and discrete logarithm experiments: 1 hour
+
+Wednesday, December 9, 2026 (1 hour)
+Analyzing larger-curve and discrete logarithm results: 20 minutes
+Implementing and running the decryption error propagation experiment: 20 minutes
+Analyzing error propagation results: 20 minutes
+
+Thursday, December 10, 2026 (4 hours)
+Implementing and running SVD and Fourier embedding analysis: 1 hour
+Interpreting Fourier results and preparing figures: 1 hour
+Writing and revising the final project report: 1 hour
+Updating README, documenting experiments, and final review: 1 hour
+
+TOTAL HOURS
+Sunday:     4 hours
+Monday:     9 hours
+Tuesday:   12 hours
+Wednesday:  1 hour
+Thursday:   4 hours
+-------------------
+TOTAL:     30 hours
