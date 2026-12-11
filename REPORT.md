@@ -6,9 +6,15 @@ December 10, 2026
 
 ## 1. Introduction and Project Goals
 
-I wanted to investigate whether neural networks could learn a mathematical operation rather than simply memorize examples. Elliptic curves were interesting because their arithmetic has a clear algebraic structure and is used in cryptography. Computing with points is efficient, while reversing scalar multiplication is believed to be difficult on appropriately chosen large curves.
+## Introduction and Project Goals
 
-My goals were to compare MLPs and Transformers, investigate memorization versus generalization, and use learned addition inside cryptographic computations. I was especially interested in **grokking**: a model first memorizes its training examples, then generalizes much later. After finding successful models, I also wanted to understand what their internal representations had learned.
+I was curious about elliptic curve cryptography, and before starting this project, I had very little understanding of the mathematics behind it or how I could incorporate deep neural networks into the encryption process. One of the fundamental ideas behind public-key cryptography is that encryption should be relatively easy, while decrypting a message without the private key should be computationally infeasible. Elliptic curve cryptography takes advantage of this idea through the addition law defined on elliptic curves. Although point addition is a relatively simple mathematical operation, it provides the foundation for the entire encryption process.
+
+I wanted to investigate whether a deep neural network could learn this addition rule without being explicitly given the mathematical formulas. More specifically, I wanted to see whether a network could discover the underlying mathematical structure of elliptic curve addition rather than simply memorize an addition table. I was also curious whether a neural network could reverse the scalar multiplication operation and potentially decrypt a message without knowing the private key. I hypothesized that this would not be successful, particularly for larger elliptic curves, since an efficient solution to this problem would have implied that I broke elliptic curve cryptography.
+
+My primary goals were to compare multilayer perceptrons (MLPs) and Transformers, investigate the difference between memorization and generalization, and determine whether learned elliptic curve addition could be used to perform more complicated cryptographic computations. I was especially interested in **grokking**, a phenomenon in which a neural network initially memorizes its training data but eventually learns to generalize after a much longer period of training.
+
+As the project progressed, I also became interested in how different training parameters influenced generalization and stability. After successfully training networks to perform elliptic curve addition, I wanted to understand what they had actually learned internally. Since elliptic curves have an underlying algebraic group structure, I hypothesized that this structure might be reflected in the learned embeddings. This led me to investigate the embeddings using singular value decomposition (SVD) and Fourier analysis to determine whether the network had discovered a mathematical representation consistent with the elliptic curve addition law.
 
 ## 2. Mathematics and Implementation
 
@@ -30,7 +36,7 @@ x_{P+Q}=\lambda^2-x_P-x_Q,\qquad
 y_{P+Q}=\lambda(x_P-x_{P+Q})-y_P.
 $$
 
-I handled inverse points and the identity, the point at infinity, separately. Scalar multiplication kG means repeated addition, implemented efficiently with double-and-add. On my main curve, A=B=2 and p=17, the 19 points form a cyclic group: every point is a multiple of a generator. Recovering k from kG is the elliptic curve discrete logarithm problem.
+I handled inverse points and the identity, the point at infinity, separately. Scalar multiplication kG means repeated addition, implemented efficiently with double-and-add algorithm. On my main curve, A=B=2 and p=17, the 19 points form a cyclic group: every point is a multiple of a generator. Recovering k from kG is the elliptic curve discrete logarithm problem.
 
 For ElGamal, the public key is Q=kG. Encryption of a point M and decryption with the known private key follow
 
@@ -42,7 +48,29 @@ I enumerated the curve points and computed every ordered addition pair, giving 3
 
 I used PyTorch, cross-entropy loss, and AdamW. SageMath supplied curve and point orders; my Python implementation performed the field arithmetic, group operations, and encryption.
 
-## 3. Learning Elliptic Curve Addition
+## 3. Why I Chose the Transformer Architecture
+
+I chose to use a Transformer because its architecture has properties that align well with the elliptic curve addition law. One of the most important properties of elliptic curve addition is commutativity, meaning that
+
+$$
+P+Q=Q+P.
+$$
+
+Because of this, the order in which the two points are passed into the network should not affect the output. A traditional MLP does not inherently have this property because its inputs are concatenated into a single vector, meaning that changing the order of the inputs can change the output.
+
+Transformers, on the other hand, use self-attention to learn relationships between input tokens. Although Transformers typically use positional embeddings to distinguish the order of their inputs, I intentionally excluded them because the order of the points is irrelevant to elliptic curve addition. Without positional embeddings, the self-attention mechanism is permutation equivariant. By applying mean pooling to the output of the Transformer encoder, the overall network becomes permutation invariant, meaning that
+
+$$
+f_\theta(P,Q)=f_\theta(Q,P).
+$$
+
+This allowed me to incorporate one of the fundamental properties of elliptic curve addition directly into the architecture without explicitly providing the network with the addition formulas.
+
+I also hypothesized that the self-attention mechanism would allow the network to learn meaningful relationships between points and potentially discover the underlying algebraic structure more effectively than an MLP. Rather than forcing the network to learn commutativity from the training data, the Transformer architecture already satisfies this property, allowing the network to focus on learning the remaining structure of the addition law.
+
+I wanted to compare these two architectures to see whether incorporating a known mathematical property into the architecture would improve the network's ability to generalize to unseen examples.
+
+## 4. Learning Elliptic Curve Addition
 
 The MLP experiments established a clear baseline. With 40% training coverage, they reached perfect training accuracy quickly but finished with 0% test accuracy. Increasing weight decay from 0.01 to 1.0 did not fix this. The Transformer behaved differently: stronger weight decay produced much better generalization, often long after memorization. In the 10,000-epoch, weight-decay-1.0 run, training first became perfect at epoch 98, while validation improved much later.
 
@@ -74,9 +102,9 @@ The 40% commutative run failed to generalize, but the higher-coverage runs produ
 
 *Figure 3. The 75% commutative run ended with perfect test accuracy.*
 
-## 4. Training Instability and Adaptive Learning Rates
+## 5. Training Instability and Adaptive Learning Rates
 
-I noticed repeated cycles of perfect validation accuracy, collapse, and recovery. Changing weight decay, using a lower constant learning rate of 0.0003, or increasing batch size from 64 to 512 did not consistently remove the problem. These changes also affected training duration and trajectories, so I could not isolate the cause. The behavior reminded me of the Slingshot Mechanism literature on adaptive optimizers, but I did not measure enough internal dynamics to identify that mechanism here.
+I noticed repeated cycles of perfect validation accuracy, collapse, and recovery. Changing weight decay, using a lower constant learning rate of 0.0003, or increasing batch size from 64 to 512 did not consistently remove the problem. These changes also affected training duration and trajectories, so I could not isolate the cause. 
 
 My geometric intuition was that large steps might help explore the loss landscape, while smaller steps could refine a good solution once found. I added a simple schedule: start at 0.001, multiply by 0.1 after the first perfect validation epoch, then multiply by 0.1 again 1,000 epochs later. In the successful 65% commutative run, the new rates began at epochs 7,309 and 8,309. Validation remained perfect after the first trigger through epoch 15,000, and validation loss decreased from 0.3423 at the trigger to 0.1211 at the end. These were separate runs, not a controlled restart from identical weights.
 
@@ -102,7 +130,7 @@ I also trained separate models on larger curves. All three runs below used 65% c
 
 The p=97 run first reached perfect validation at epoch 506, approximately 8,602 optimizer updates. That is comparable to 7,308 updates for p=17, despite very different epoch counts. Training and validation also became perfect close together on p=97, unlike the long memorization phase on p=17. The schedule improved stability but did not eliminate every later collapse on the larger curves.
 
-## 5. Fourier Analysis of Learned Embeddings
+## 6. Fourier Analysis of Learned Embeddings
 
 After achieving generalization, I wanted to see what the embeddings contained. Since the main group is isomorphic to the integers modulo 19, I hypothesized that points might lie on a circle with an ordering consistent with addition. Fourier characters express this idea:
 
@@ -131,35 +159,8 @@ The original SVD plots did not support my simple-circle hypothesis. The Fourier 
 
 ![Fourier spectra before and after grokking](docs/figures/embedding_fourier.png)
 
-*Figure 8. Energy becomes concentrated in selected frequency pairs.*
 
-The final adaptive model concentrated **86.92%** of its energy in pairs **7, 8, and 2**, in descending order. The other generalized Transformer concentrated **98.51%** in pairs **6 and 8**. Frequency labels depend on the generator; the important observation is concentration in a small set of group characters.
-
-![Fourier concentration over epochs](docs/figures/embedding_concentration.png)
-
-*Figure 9. Concentration develops gradually and is not strictly increasing.*
-
-![Accuracy and Fourier concentration](docs/figures/embedding_accuracy.png)
-
-*Figure 10. The black curve shows the dominant pair, alongside saved training and validation accuracy.*
-
-At epoch 5,000, the adaptive model already had 71.91% of its energy in three pairs, although validation accuracy was only 6.35%. This suggests that structure developed before perfect generalization. Concentration later decreased slightly while validation stayed perfect, so the relationship was not a simple one-to-one trend.
-
-Several modes can occupy several dimensions, making a 2D projection inadequate. The final adaptive model's first two SVD components explained only 36.49% of variance. Its angular group-law RMS error was still 1.225, where an exact character would give zero. I therefore found evidence of Fourier structure, not an exact circular representation in the original 2D projection.
-
-![Fourier reconstruction errors](docs/figures/embedding_reconstruction.png)
-
-*Figure 11. Relative error after retaining the strongest one, two, or three frequency pairs.*
-
-Retaining selected FFT coefficients and transforming back measures how much of the original matrix those modes reconstruct. Relative Frobenius error was 0.362 with three pairs for the adaptive model and 0.122 with two pairs for the 75% model. A circle produced by filtering is constructed by that procedure; it is not separate evidence of a learned circle.
-
-![MLP Transformer and random embedding comparison](docs/figures/embedding_comparison.png)
-
-*Figure 12. Original projections and spectra across models; the two random embedding baselines coincide because their dimensions and seeds match.*
-
-I found this the most interesting result: generalization coincided with representations concentrated on the group's Fourier characters. This is consistent with learning algebraic structure, but does not prove how attention and later layers use it to compute addition.
-
-## 6. Neural Decryption and Error Propagation
+## 7. Neural Decryption and Error Propagation
 
 I replaced exact addition inside double-and-add with neural predictions, then used that scalar multiplication in ElGamal decryption. The control flow, encryption, and point negation remained exact. The successful adaptive model recovered Chapter 1 of *Pride and Prejudice* byte-for-byte: 4,882 UTF-8 bytes encoded as 9,764 points.
 
@@ -171,13 +172,13 @@ $$
 
 ![Addition and decryption accuracy](docs/figures/error_propagation.png)
 
-*Figure 13. The dashed and dotted curves are references, not exact predictions of decryption performance.*
+*Figure 8. The dashed and dotted curves are references, not exact predictions of decryption performance.*
 
 One checkpoint got 359 of 361 additions right, or **99.45%**, but decrypted only **73%** of samples correctly. This overall addition accuracy includes training examples. Repeatedly composing a small number of wrong operations can have a large effect. Some inputs may occur especially often, and errors may be correlated; I did not trace every failure to establish which explanation dominates.
 
 The discrete-log experiments were unsuccessful: the final MLP and Transformer models had 0% test accuracy on both tested fields. With categorical IDs, each held-out point also had a scalar answer never seen as a correct training target. This made the setup poor for generalization. It does not prove that every neural approach must fail. My decryption used the **known private key** and does not demonstrate an attack against modern elliptic curve cryptography.
 
-## 7. Conclusion and What I Learned
+## 8. Conclusion and What I Learned
 
 I learned elliptic curve mathematics by implementing and testing it, then learned how different memorization can be from generalization. Fixing the split changed what I could reasonably claim. The instability experiments also showed that reaching a good solution once is different from maintaining it.
 
@@ -185,7 +186,7 @@ Fourier analysis was especially rewarding because it connected deep learning wit
 
 These results are limited to small fixed curves and mostly one random seed. I would next try more seeds, larger curves, coordinate-based inputs, other architectures, and interventions inside the network to test whether the identified frequencies actually drive its predictions.
 
-## 8. References
+## 9. References
 
 These references provide motivation and background; I am not claiming to have reproduced their experiments.
 
